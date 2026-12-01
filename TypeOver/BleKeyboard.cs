@@ -13,63 +13,86 @@ sealed class BleKeyboard : IDisposable
     const ushort ReportId = 0x2a4d;
     const ushort ControlPointId = 0x2a4c;
     const ushort ReportReferenceId = 0x2908;
-    const byte InputReport = 1;
-    const byte OutputReport = 2;
 
     // HID spec version 1.11, no country code, normally connectable.
     static readonly byte[] HidInformation = [0x11, 0x01, 0x00, 0x02];
 
-    // Standard keyboard: input is modifiers, a reserved byte and six key codes;
-    // output is five LED bits.
-    static readonly byte[] ReportMap =
-    [
-        0x05, 0x01, 0x09, 0x06, 0xa1, 0x01,
-        0x05, 0x07, 0x19, 0xe0, 0x29, 0xe7,
-        0x15, 0x00, 0x25, 0x01, 0x75, 0x01,
-        0x95, 0x08, 0x81, 0x02,
-        0x95, 0x01, 0x75, 0x08, 0x81, 0x01,
-        0x95, 0x05, 0x75, 0x01, 0x05, 0x08,
-        0x19, 0x01, 0x29, 0x05, 0x91, 0x02,
-        0x95, 0x01, 0x75, 0x03, 0x91, 0x01,
-        0x95, 0x06, 0x75, 0x08, 0x15, 0x00,
-        0x25, 0x65, 0x05, 0x07, 0x19, 0x00,
-        0x29, 0x65, 0x81, 0x00, 0xc0
-    ];
-
     GattServiceProvider? _provider;
     GattLocalCharacteristic? _input;
+    GattLocalCharacteristic? _mouseInput;
+    GattLocalCharacteristic? _touchpadInput;
+    // Separate locks so pointer reports never wait behind keyboard reports or a paste.
     readonly SemaphoreSlim _sendLock = new(1, 1);
+    readonly SemaphoreSlim _mouseSendLock = new(1, 1);
+    readonly SemaphoreSlim _touchpadSendLock = new(1, 1);
+    // Trackpad feature report: Surface Switch (bit 0) and Report Rate in Hz (bits 1-15).
+    const int TouchpadReportRate = 60;
+    volatile bool _surfaceSwitch = true;
 
     public event Action? ConnectionChanged;
     public event Action<string>? StatusChanged;
     public bool HasSubscriber => _input?.SubscribedClients.Count > 0;
+    public bool HasMouseSubscriber => _mouseInput?.SubscribedClients.Count > 0;
+    public bool HasTouchpadSubscriber => _touchpadInput?.SubscribedClients.Count > 0;
 
-    public async Task StartAsync()
+    // Cleared by the iPad to put the trackpad in Click to Wake mode.
+    public bool SurfaceSwitch => _surfaceSwitch;
+
+    public async Task StartAsync(byte[] reportMap)
     {
         var result = await GattServiceProvider.CreateAsync(Uuid(HidServiceId));
         Check(result.Error, "Create HID service");
         _provider = result.ServiceProvider;
 
         await CharacteristicAsync(HidInformationId, Read, HidInformation);
-        await CharacteristicAsync(ReportMapId, Read, ReportMap);
+        await CharacteristicAsync(ReportMapId, Read, reportMap);
 
         _input = await CharacteristicAsync(ReportId, Read | Notify);
-        AnswerReadsWithZeros(_input, 8);
-        await ReportReferenceAsync(_input, InputReport);
+        AnswerReadsWithZeros(_input, HidReportMap.KeyboardInputLength);
+        await ReportReferenceAsync(_input, HidReportMap.KeyboardReportId, HidReportMap.InputReport);
         _input.SubscribedClientsChanged += (_, _) => ConnectionChanged?.Invoke();
 
         // Phones write LED state here; the app doesn't use it but must accept it.
         var output = await CharacteristicAsync(ReportId, Read | Write | WriteWithoutResponse);
-        AnswerReadsWithZeros(output, 1);
+        AnswerReadsWithZeros(output, HidReportMap.KeyboardOutputLength);
         output.WriteRequested += AcceptWrite;
-        await ReportReferenceAsync(output, OutputReport);
+        await ReportReferenceAsync(output, HidReportMap.KeyboardReportId, HidReportMap.OutputReport);
+
+        _mouseInput = await CharacteristicAsync(ReportId, Read | Notify);
+        AnswerReadsWithZeros(_mouseInput, HidReportMap.MouseInputLength);
+        await ReportReferenceAsync(_mouseInput, HidReportMap.MouseReportId, HidReportMap.InputReport);
+        _mouseInput.SubscribedClientsChanged += (_, _) => ConnectionChanged?.Invoke();
+
+        _touchpadInput = await CharacteristicAsync(ReportId, Read | Notify);
+        AnswerReadsWithZeros(_touchpadInput, HidReportMap.TouchpadInputLength);
+        await ReportReferenceAsync(_touchpadInput, HidReportMap.TouchpadReportId, HidReportMap.InputReport);
+        _touchpadInput.SubscribedClientsChanged += (_, _) => ConnectionChanged?.Invoke();
+
+        var touchpadFeature = await CharacteristicAsync(ReportId, Read | Write);
+        touchpadFeature.ReadRequested += async (_, args) =>
+        {
+            using var deferral = args.GetDeferral();
+            var request = await args.GetRequestAsync();
+            var value = (TouchpadReportRate << 1) | (_surfaceSwitch ? 1 : 0);
+            request.RespondWithValue(new byte[] { (byte)value, (byte)(value >> 8) }.AsBuffer());
+        };
+        touchpadFeature.WriteRequested += async (_, args) =>
+        {
+            using var deferral = args.GetDeferral();
+            var request = await args.GetRequestAsync();
+            if (request.Value.Length > 0)
+                _surfaceSwitch = (request.Value.ToArray()[0] & 1) != 0;
+            if (request.Option == GattWriteOption.WriteWithResponse)
+                request.Respond();
+        };
+        await ReportReferenceAsync(touchpadFeature, HidReportMap.TouchpadReportId, HidReportMap.FeatureReport);
 
         var control = await CharacteristicAsync(ControlPointId, WriteWithoutResponse);
         control.WriteRequested += AcceptWrite;
 
         _provider.AdvertisementStatusChanged += (_, args) =>
             StatusChanged?.Invoke(args.Status == GattServiceProviderAdvertisementStatus.Started
-                ? $"Advertising as {Environment.MachineName}. Pair from your phone."
+                ? $"Advertising as {Environment.MachineName}. Pair from your iPad."
                 : $"Bluetooth advertising: {args.Status}.");
         _provider.StartAdvertising(new GattServiceProviderAdvertisingParameters
         {
@@ -90,15 +113,33 @@ sealed class BleKeyboard : IDisposable
         }
     }
 
-    public async Task SendAsync(byte[] report)
+    public Task SendAsync(byte[] report) => NotifyAsync(_input, report, _sendLock);
+
+    public Task SendMouseAsync(byte[] report) => NotifyAsync(_mouseInput, report, _mouseSendLock);
+
+    public Task SendTouchpadAsync(byte[] report) => NotifyAsync(_touchpadInput, report, _touchpadSendLock);
+
+    // Sent on every (re)connection before anything else, so the phone never
+    // inherits a stuck key or button from a previous session.
+    public async Task SendReleaseReportsAsync()
     {
-        await _sendLock.WaitAsync();
+        if (HasSubscriber)
+            await SendAsync(new byte[HidReportMap.KeyboardInputLength]);
+        if (HasMouseSubscriber)
+            await SendMouseAsync(new byte[HidReportMap.MouseInputLength]);
+        if (HasTouchpadSubscriber)
+            await SendTouchpadAsync(new byte[HidReportMap.TouchpadInputLength]);
+    }
+
+    static async Task NotifyAsync(GattLocalCharacteristic? characteristic, byte[] report, SemaphoreSlim sendLock)
+    {
+        await sendLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (_input is null || !HasSubscriber)
+            if (characteristic is null || characteristic.SubscribedClients.Count == 0)
                 throw new InvalidOperationException("Phone disconnected.");
 
-            var results = await _input.NotifyValueAsync(report.AsBuffer());
+            var results = await characteristic.NotifyValueAsync(report.AsBuffer());
             if (results.Count == 0)
                 throw new InvalidOperationException("Phone disconnected.");
 
@@ -110,7 +151,7 @@ sealed class BleKeyboard : IDisposable
         }
         finally
         {
-            _sendLock.Release();
+            sendLock.Release();
         }
     }
 
@@ -129,13 +170,13 @@ sealed class BleKeyboard : IDisposable
         return result.Characteristic;
     }
 
-    static async Task ReportReferenceAsync(GattLocalCharacteristic characteristic, byte type)
+    static async Task ReportReferenceAsync(GattLocalCharacteristic characteristic, byte reportId, byte type)
     {
         var result = await characteristic.CreateDescriptorAsync(Uuid(ReportReferenceId),
             new GattLocalDescriptorParameters
             {
                 ReadProtectionLevel = GattProtectionLevel.EncryptionRequired,
-                StaticValue = new byte[] { 0, type }.AsBuffer()
+                StaticValue = new byte[] { reportId, type }.AsBuffer()
             });
         Check(result.Error, "Create report reference");
     }

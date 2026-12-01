@@ -5,6 +5,11 @@ namespace TypeOver;
 sealed class PressedKeys
 {
     byte _modifiers;
+
+    // Mac-style layout: Ctrl sends Command (GUI) so familiar Ctrl shortcuts
+    // (copy, paste, undo, select all...) do the same thing on the iPad, and the
+    // Windows key sends Control. Alt is Option either way.
+    public bool CtrlAsCommand { get; set; }
     readonly List<byte> _keys = [];
 
     public void Press(Key key)
@@ -37,18 +42,21 @@ sealed class PressedKeys
         return bytes;
     }
 
-    static byte Modifier(Key key) => key switch
+    byte Modifier(Key key) => key switch
     {
-        Key.LeftCtrl => 1,
+        Key.LeftCtrl => CtrlAsCommand ? LeftGui : LeftControl,
         Key.LeftShift => 2,
         Key.LeftAlt => 4,
-        Key.LWin => 8,
-        Key.RightCtrl => 16,
+        Key.LWin => CtrlAsCommand ? LeftControl : LeftGui,
+        Key.RightCtrl => CtrlAsCommand ? RightGui : RightControl,
         Key.RightShift => 32,
         Key.RightAlt => 64,
-        Key.RWin => 128,
+        Key.RWin => CtrlAsCommand ? RightControl : RightGui,
         _ => 0
     };
+
+    // HID keyboard modifier bits. GUI is Command on iPadOS.
+    const byte LeftControl = 1, LeftGui = 8, RightControl = 16, RightGui = 128;
 
     static byte Usage(Key key) => key switch
     {
