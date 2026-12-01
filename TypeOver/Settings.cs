@@ -15,6 +15,10 @@ sealed record Settings
     // Send the laptop touchpad as a real multitouch trackpad (iPadOS 14.5+)
     // rather than as a mouse.
     public bool TrackpadGestures { get; init; } = true;
+    // Ctrl sends Command and the Windows key sends Control.
+    public bool CtrlAsCommand { get; init; } = true;
+    // Double-tap and hold on the touchpad to drag (trackpad mode).
+    public bool TapToDrag { get; init; } = true;
     public bool ReverseTrackpadX { get; init; }
     public bool ReverseTrackpadY { get; init; }
 

@@ -16,10 +16,10 @@ enum PointerMode
 
 sealed class MainWindow : Window, ICaptureHost
 {
-    const string ReadyTrackpadText = "Press Enter to control iPad (keyboard + trackpad). Press Ctrl+V to paste.";
-    const string ReadyKeyboardText = "Press Enter to type to iPad. Press Ctrl+V to paste.";
+    const string ReadyTrackpadText = "Press Enter to control iPad (keyboard + trackpad).";
+    const string ReadyKeyboardText = "Press Enter to type to iPad.";
     const string ControllingText = "Controlling iPad. Press Esc or Ctrl+Shift+F12 to stop.";
-    const string TypingText = "Typing to iPad. Press Ctrl+V to paste. Press Esc or Ctrl+Shift+F12 to stop.";
+    const string TypingText = "Typing to iPad. Press Esc or Ctrl+Shift+F12 to stop.";
     const int StopHotkeyId = 0x7470;
     static readonly TimeSpan HeartbeatInterval = TimeSpan.FromMilliseconds(250);
     static readonly uint RawInputHeaderSize = (uint)Marshal.SizeOf<NativeMethods.RAWINPUTHEADER>();
@@ -42,9 +42,11 @@ sealed class MainWindow : Window, ICaptureHost
     readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap, Margin = new(24) };
     readonly Button _button = new() { Margin = new(24) };
     readonly GroupBox _settingsPanel;
+    readonly CheckBox _commandBox = new() { Content = "Ctrl key sends Command ⌘ (Windows key sends Control)", Focusable = false, Margin = new(0, 4, 0, 4) };
     readonly CheckBox _trackpadBox = new() { Content = "Forward trackpad to iPad", Focusable = false, Margin = new(0, 4, 0, 4) };
     readonly CheckBox _invertBox = new() { Content = "Invert scroll", Focusable = false, Margin = new(0, 4, 0, 4) };
     readonly CheckBox _gesturesBox = new() { Content = "Act as a real trackpad (iPad gestures, smooth scrolling)", Focusable = false, Margin = new(0, 4, 0, 4) };
+    readonly CheckBox _tapDragBox = new() { Content = "Double-tap and hold to drag", Focusable = false, Margin = new(0, 4, 0, 4) };
     readonly CheckBox _flipXBox = new() { Content = "Reverse left/right", Focusable = false, Margin = new(0, 4, 24, 4) };
     readonly CheckBox _flipYBox = new() { Content = "Reverse up/down", Focusable = false, Margin = new(0, 4, 0, 4) };
     readonly StackPanel _trackpadSettings = new();
@@ -222,8 +224,13 @@ sealed class MainWindow : Window, ICaptureHost
             _notice = "Trackpad input is unavailable (raw input registration failed).";
     }
 
-    string ReadyText => _settings.TrackpadEnabled ? ReadyTrackpadText : ReadyKeyboardText;
-    string CapturingText => _capture.IsForwardingTrackpad ? ControllingText : TypingText;
+    // The key that pastes the Windows clipboard. With Ctrl as Command, Ctrl+V
+    // is the iPad's own paste (Command+V) while controlling it.
+    string PasteKeys => _settings.CtrlAsCommand ? "Ctrl+Shift+V" : "Ctrl+V";
+    string ReadyText => $"{(_settings.TrackpadEnabled ? ReadyTrackpadText : ReadyKeyboardText)} Press {PasteKeys} to paste.";
+    string CapturingText => _capture.IsForwardingTrackpad
+        ? $"{ControllingText} {PasteKeys} pastes your PC clipboard."
+        : TypingText.Replace("Press Esc", $"Press {PasteKeys} to paste. Press Esc");
     string Instructions => _capture.IsCapturing ? CapturingText : ReadyText;
 
     void ShowMessage(string text)
@@ -546,12 +553,26 @@ sealed class MainWindow : Window, ICaptureHost
             return;
         }
 
+        // Ctrl+Shift+V pastes the Windows clipboard in every mode.
+        if (_settings.CtrlAsCommand && key == Key.V &&
+            Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+        {
+            e.Handled = true;
+            if (_keyboard.HasSubscriber && _hidReady)
+                _ = PasteClipboardAsync();
+            return;
+        }
+
+        // Not controlling: Ctrl+V (the Paste command) also pastes.
         if (!_capture.IsCapturing)
             return;
 
-        foreach (InputGesture gesture in ApplicationCommands.Paste.InputGestures)
-            if (gesture.Matches(_button, e))
-                return;
+        // Classic layout: Ctrl+V is reserved for pasting the Windows clipboard.
+        // Ctrl-as-Command layout: it is forwarded, becoming Command+V on the iPad.
+        if (!_settings.CtrlAsCommand)
+            foreach (InputGesture gesture in ApplicationCommands.Paste.InputGestures)
+                if (gesture.Matches(_button, e))
+                    return;
 
         e.Handled = true;
         if (e.IsRepeat)
@@ -628,17 +649,21 @@ sealed class MainWindow : Window, ICaptureHost
 
     GroupBox BuildSettingsPanel()
     {
+        _commandBox.IsChecked = _settings.CtrlAsCommand;
         _trackpadBox.IsChecked = _settings.TrackpadEnabled;
         _gesturesBox.IsChecked = _settings.TrackpadGestures;
+        _tapDragBox.IsChecked = _settings.TapToDrag;
         _flipXBox.IsChecked = _settings.ReverseTrackpadX;
         _flipYBox.IsChecked = _settings.ReverseTrackpadY;
         _invertBox.IsChecked = _settings.InvertScroll;
         _pointerSlider.Value = _settings.PointerSpeed;
         _scrollSlider.Value = _settings.ScrollSpeed;
 
+        _commandBox.Click += (_, _) => UpdateSettings(_settings with { CtrlAsCommand = _commandBox.IsChecked == true });
         _trackpadBox.Click += (_, _) => UpdateSettings(_settings with { TrackpadEnabled = _trackpadBox.IsChecked == true });
         _invertBox.Click += (_, _) => UpdateSettings(_settings with { InvertScroll = _invertBox.IsChecked == true });
         _gesturesBox.Click += (_, _) => UpdateSettings(_settings with { TrackpadGestures = _gesturesBox.IsChecked == true });
+        _tapDragBox.Click += (_, _) => UpdateSettings(_settings with { TapToDrag = _tapDragBox.IsChecked == true });
         _flipXBox.Click += (_, _) => UpdateSettings(_settings with { ReverseTrackpadX = _flipXBox.IsChecked == true });
         _flipYBox.Click += (_, _) => UpdateSettings(_settings with { ReverseTrackpadY = _flipYBox.IsChecked == true });
         _pointerSlider.ValueChanged += (_, e) => UpdateSettings(_settings with { PointerSpeed = e.NewValue });
@@ -673,6 +698,7 @@ sealed class MainWindow : Window, ICaptureHost
         _mouseSettings.Children.Add(_invertBox);
 
         var panel = new StackPanel();
+        panel.Children.Add(_commandBox);
         panel.Children.Add(_trackpadBox);
         if (_laptopTouchpad is not null)
         {
@@ -680,6 +706,7 @@ sealed class MainWindow : Window, ICaptureHost
             var flips = new StackPanel { Orientation = Orientation.Horizontal };
             flips.Children.Add(_flipXBox);
             flips.Children.Add(_flipYBox);
+            _trackpadSettings.Children.Add(_tapDragBox);
             _trackpadSettings.Children.Add(flips);
             _trackpadSettings.Children.Add(_gesturesHint);
             panel.Children.Add(_trackpadSettings);
@@ -687,7 +714,7 @@ sealed class MainWindow : Window, ICaptureHost
         panel.Children.Add(_mouseSettings);
         return new GroupBox
         {
-            Header = "Trackpad settings",
+            Header = "Settings",
             FontSize = 14,
             Margin = new(24, 0, 24, 16),
             Padding = new(8),
@@ -711,10 +738,13 @@ sealed class MainWindow : Window, ICaptureHost
         _mouse.Configure(_settings.PointerSpeed, _settings.ScrollSpeed, _settings.InvertScroll);
         _pointerLabel.Text = $"Pointer speed: {_settings.PointerSpeed:0.00}x";
         _scrollLabel.Text = $"Scroll speed: {_settings.ScrollSpeed:0.00}x";
+        // Settings can only change while not capturing, so no key is held here.
+        _pressedKeys.CtrlAsCommand = _settings.CtrlAsCommand;
+        _pressedKeys.Clear();
         // Speed and scrolling sliders only apply when the trackpad is sent as a mouse.
         var gestures = _settings.TrackpadGestures && _laptopTouchpad is not null;
         _gesturesBox.IsEnabled = _settings.TrackpadEnabled;
-        _touchpad?.Configure(_settings.ReverseTrackpadX, _settings.ReverseTrackpadY);
+        _touchpad?.Configure(_settings.ReverseTrackpadX, _settings.ReverseTrackpadY, _settings.TapToDrag);
         _trackpadSettings.Visibility = gestures && _settings.TrackpadEnabled ? Visibility.Visible : Visibility.Collapsed;
         _mouseSettings.Visibility = gestures || !_settings.TrackpadEnabled ? Visibility.Collapsed : Visibility.Visible;
     }

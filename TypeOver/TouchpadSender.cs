@@ -12,6 +12,7 @@ sealed class TouchpadSender(TouchpadSource source, Func<byte[], Task> send)
     readonly object _gate = new();
     readonly TouchpadFrameAssembler _assembler = new();
     readonly TouchpadReportBuilder _builder = new(source);
+    readonly TapDragDetector _tapDrag = new(source);
     readonly List<(byte[] Report, bool Transition)> _queue = [];
     readonly SemaphoreSlim _sendLock = new(1, 1);
     bool _active;
@@ -25,12 +26,13 @@ sealed class TouchpadSender(TouchpadSource source, Func<byte[], Task> send)
         get { lock (_gate) return _active; }
     }
 
-    public void Configure(bool flipX, bool flipY)
+    public void Configure(bool flipX, bool flipY, bool tapToDrag)
     {
         lock (_gate)
         {
             _builder.FlipX = flipX;
             _builder.FlipY = flipY;
+            _tapDrag.Enabled = tapToDrag;
         }
     }
 
@@ -40,6 +42,7 @@ sealed class TouchpadSender(TouchpadSource source, Func<byte[], Task> send)
         {
             _assembler.Reset();
             _builder.Reset();
+            _tapDrag.Reset();
             _queue.Clear();
             _active = true;
         }
@@ -55,13 +58,34 @@ sealed class TouchpadSender(TouchpadSource source, Func<byte[], Task> send)
         }
     }
 
-    public void OnInput(TouchpadInput input)
+    public void OnInput(TouchpadInput input) => OnInput(input, Environment.TickCount64);
+
+    public void OnInput(TouchpadInput input, long now)
     {
         bool startDrain;
         lock (_gate)
         {
-            if (!_active || _assembler.Add(input) is not { } frame)
+            if (TouchpadTrace.Enabled)
+                TouchpadTrace.Write(now, $"in  count={input.ContactCount?.ToString() ?? "-"} scan={input.ScanTime} btn={input.Buttons} {TouchpadTrace.Describe(input.Contacts)}");
+            if (!_active || _assembler.Add(input) is not { } assembled)
                 return;
+            var output = _tapDrag.Process(assembled, now);
+            if (TouchpadTrace.Enabled)
+                TouchpadTrace.Write(now, $"out btn={assembled.Buttons}->{output.Buttons} state={_tapDrag.StateName} {TouchpadTrace.Describe(assembled.Contacts)}");
+            startDrain = Enqueue([output]);
+        }
+        if (startDrain)
+            _ = DrainAsync();
+    }
+
+    // Builds reports for the frames and queues them. Returns true if a drain
+    // must be started. Caller holds _gate.
+    bool Enqueue(List<TouchpadFrame> frames)
+    {
+        if (frames.Count == 0)
+            return false;
+        foreach (var frame in frames)
+        {
             _lastScanTime = frame.ScanTime;
             var (report, transition) = _builder.Build(frame);
 
@@ -69,16 +93,15 @@ sealed class TouchpadSender(TouchpadSource source, Func<byte[], Task> send)
                 _queue[^1] = (report, false);
             else
                 _queue.Add((report, transition));
-
-            // The link is badly behind: drop pure movement, keep transitions.
-            if (_queue.Count > MaxQueued)
-                _queue.RemoveAll(item => !item.Transition);
-
-            startDrain = !_draining;
-            _draining = true;
         }
-        if (startDrain)
-            _ = DrainAsync();
+
+        // The link is badly behind: drop pure movement, keep transitions.
+        if (_queue.Count > MaxQueued)
+            _queue.RemoveAll(item => !item.Transition);
+
+        var startDrain = !_draining;
+        _draining = true;
+        return startDrain;
     }
 
     // Lifts every contact and sends an all-zero report. Safe from any thread.
@@ -89,6 +112,7 @@ sealed class TouchpadSender(TouchpadSource source, Func<byte[], Task> send)
         {
             _queue.Clear();
             _assembler.Reset();
+            _tapDrag.Reset();
             reports = _builder.BuildRelease(_lastScanTime);
         }
 

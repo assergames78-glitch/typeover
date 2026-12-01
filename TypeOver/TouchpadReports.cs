@@ -66,6 +66,7 @@ sealed class TouchpadReportBuilder(TouchpadSource source)
     const int Slots = HidReportMap.TouchpadContacts;
 
     readonly Slot?[] _slots = new Slot?[Slots];
+    byte _buttons;
     readonly TouchpadGeometry _target = source.Geometry;
 
     sealed class Slot
@@ -88,6 +89,10 @@ sealed class TouchpadReportBuilder(TouchpadSource source)
     public (byte[] Report, bool Transition) Build(TouchpadFrame frame)
     {
         var transition = ClearLifted();
+        // Clicks and releases must be delivered too, never merged into movement.
+        var buttons = (byte)(frame.Buttons & 0x03);
+        transition |= buttons != _buttons;
+        _buttons = buttons;
         var seen = new bool[Slots];
 
         foreach (var contact in frame.Contacts)
@@ -154,7 +159,11 @@ sealed class TouchpadReportBuilder(TouchpadSource source)
         return reports;
     }
 
-    public void Reset() => Array.Clear(_slots);
+    public void Reset()
+    {
+        Array.Clear(_slots);
+        _buttons = 0;
+    }
 
     bool ClearLifted()
     {

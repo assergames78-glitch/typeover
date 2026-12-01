@@ -22,8 +22,8 @@ For example, I can fill in a form on my phone using my laptop's keyboard, withou
 2. Enable Bluetooth on your PC and phone, then start TypeOver.
 3. Wait for the message `Advertising as <PC name>. Pair from your iPad.`
 4. Open your phone's or iPad's Bluetooth settings and pair with your PC. Complete any pairing prompts shown by Windows or the device.
-5. Once the device is ready, TypeOver displays `Press Enter to control iPad (keyboard + trackpad). Press Ctrl+V to paste.`
-6. Press Enter to start. Your keyboard and trackpad now control the device, and TypeOver shows `Controlling iPad. Press Esc or Ctrl+Shift+F12 to stop.` You can also press Ctrl+V to paste the Windows clipboard without starting capture.
+5. Once the device is ready, TypeOver displays `Press Enter to control iPad (keyboard + trackpad). Press Ctrl+Shift+V to paste.`
+6. Press Enter to start. Your keyboard and trackpad now control the device, and TypeOver shows `Controlling iPad. Press Esc or Ctrl+Shift+F12 to stop.` You can also press Ctrl+Shift+V (or Ctrl+V) to paste the Windows clipboard without starting capture.
 7. Press Escape to stop. The cursor is given back to your PC immediately.
 
 Keep TypeOver focused while controlling the device. Closing the app stops Bluetooth advertising.
@@ -38,6 +38,7 @@ With trackpad forwarding on, your laptop's touchpad controls the iPad's pointer.
 
 * Smooth two-finger scrolling with momentum, in the direction set on the iPad.
 * Tap or click to click, two-finger tap or click for secondary click, click and drag.
+* Double-tap and hold to drag: tap once, then touch again and keep your finger down (or start moving) to drag. iPadOS has no tap-drag of its own for trackpads, so TypeOver holds the trackpad button down for as long as that second touch lasts. Taps are never delayed: the first tap is an ordinary click (on a home-screen icon it opens the app, so move icons with a long press as usual), and a quick double tap is left to the iPad.
 * Pinch to zoom, and three-finger swipes to go home, open the app switcher and switch apps.
 * Tracking speed, scroll direction and tap to click are set on the iPad in **Settings > General > Trackpad**.
 
@@ -71,17 +72,31 @@ Each time the device connects or reconnects, TypeOver sends "nothing pressed" ke
 
 The settings panel at the bottom of the window has:
 
+* **Ctrl key sends Command**: the Mac-style layout described in Modifier Keys. On by default.
 * **Forward trackpad to iPad**: turn off to use TypeOver as a keyboard only, as before. The cursor is then not confined.
 * **Act as a real trackpad**: send finger positions so the iPad gets trackpad gestures (see above). Shown when the laptop has a precision touchpad.
+* **Double-tap and hold to drag** (trackpad mode only): see above. On by default.
 * **Reverse left/right** and **Reverse up/down** (trackpad mode only): mirror the touchpad surface if the pointer moves the wrong way on your laptop. Not needed for standard Windows precision touchpads.
 * **Pointer speed** and **Scroll speed** (mouse mode only): 0.25x to 4x.
 * **Invert scroll** (mouse mode only): reverse vertical and horizontal scrolling. By default the iPad scrolls the same way your laptop does, assuming the iPad's **Natural Scrolling** (Settings > General > Trackpad & Mouse) is on, which is the default. If you turn Natural Scrolling off on the iPad, turn Invert scroll on.
 
 Settings can only be changed while not capturing. They are saved to `%APPDATA%\TypeOver\settings.json`.
 
+## Modifier Keys
+
+By default TypeOver uses a Mac-style layout, so the shortcuts your fingers already know do the same thing on the iPad:
+
+| PC key | iPad key | Examples |
+|---|---|---|
+| Ctrl | Command | Ctrl+C, Ctrl+V, Ctrl+Z, Ctrl+A copy, paste, undo, select all. Ctrl+Space opens Spotlight, Ctrl+H goes home, hold Ctrl and tap Tab for the app switcher. |
+| Alt | Option | Alt+Arrow moves by word; Alt+letter types accented characters. |
+| Windows key | Control | |
+
+Windows keeps most Windows-key and Alt+Tab shortcuts for itself, which is why Command is on Ctrl. To send keys as labelled instead (Ctrl as Control, Windows key as Command), turn off **Ctrl key sends Command** in the settings panel.
+
 ## Pasting from the Clipboard
 
-With your phone connected and TypeOver focused, press Ctrl+V to send Windows clipboard text as keystrokes. This works in both ready and typing modes.
+With your phone connected and TypeOver focused, press Ctrl+Shift+V to send Windows clipboard text as keystrokes. This works in both ready and typing modes. When you are not controlling the device, Ctrl+V also pastes. While controlling it, Ctrl+V is Command+V and pastes the iPad's own clipboard. (With **Ctrl key sends Command** turned off, Ctrl+V pastes the Windows clipboard as in earlier versions.)
 
 Keep TypeOver focused until the paste finishes. Press Escape or click the button to cancel (while the trackpad is forwarded, clicks go to the device, so use Escape). Switching away or disconnecting the phone also stops pasting and typing. Other keystrokes are ignored during a paste.
 
@@ -93,8 +108,8 @@ Pasting text containing tabs or line breaks may move between fields or submit a 
 
 * Your PC's Bluetooth adapter must support Bluetooth Low Energy advertising, and your phone must support Bluetooth keyboards.
 * You can use letters, numbers, common punctuation, arrow and navigation keys, F1-F12, and the numeric keypad.
-* Ctrl, Shift, Alt, and Windows keys are supported. What shortcuts do depends on your phone and the app you're using.
-* Ctrl+V is reserved for pasting the Windows clipboard and is not sent to the phone.
+* Ctrl, Shift, Alt, and Windows keys are supported (see Modifier Keys). What shortcuts do depends on your phone and the app you're using.
+* Ctrl+Shift+V is reserved for pasting the Windows clipboard and is not sent to the phone (Ctrl+V instead, with Ctrl key sends Command turned off).
 * Esc and Ctrl+Shift+F12 are reserved for stopping capture and are not sent to the phone.
 * Mice with more than three buttons send only left, right and middle clicks.
 * Windows may intercept system shortcuts before TypeOver can handle them.
